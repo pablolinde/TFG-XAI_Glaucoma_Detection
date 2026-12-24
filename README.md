@@ -1,7 +1,7 @@
 # Análisis de las potencialidades de los transformers en el diagnóstico de glaucoma: diseño de un sistema de cribado eficiente y explicable.
 
 Trabajo Fin de Grado en Ciencia e Ingeniería de Datos (UPCT).
-**Autor:** Pablo Alberto Linde Hernández · **Director:** José Luis Sancho
+**Autor:** Pablo Alberto Linde Hernández. **Director:** José Luis Sancho.
 **Memoria completa:** [tfg.pdf](tfg.pdf)
 
 ![Los diez biomarcadores del glaucoma](src/SINTOMAS.png)
@@ -23,8 +23,6 @@ Conjunto de test, con el umbral fijado al 95 % de especificidad:
 |---|---|---|
 | CNN (EfficientNet-B0) | 0.971 | 0.708 |
 | **ViT (SwinV2-Tiny)** | **0.981** | **0.794** |
-
-El transformer deja 42 casos de glaucoma sin detectar, frente a los 74 de la CNN. La detección aislada de síntomas, en cambio, no resultó fiable por la escasez de datos. El detalle está en la memoria.
 
 ## Estructura
 
