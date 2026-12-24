@@ -1,6 +1,4 @@
-# TFG
-
-Análisis de las potencialidades de los transformers en el diagnóstico de glaucoma: diseño de un sistema de cribado eficiente y explicable.
+## TFG: análisis de las potencialidades de los transformers en el diagnóstico de glaucoma: diseño de un sistema de cribado eficiente y explicable.
 
 Trabajo Fin de Grado en Ciencia e Ingeniería de Datos (UPCT).
 **Autor:** Pablo Alberto Linde Hernández · **Director:** José Luis Sancho
