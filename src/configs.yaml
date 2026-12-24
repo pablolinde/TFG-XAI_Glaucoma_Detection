@@ -1,0 +1,375 @@
+# ==============================================================================
+# ARCHIVO CENTRAL DE ORQUESTACIÓN: configs.yaml
+# ==============================================================================
+# Este archivo centraliza toda la lógica paramétrica del repositorio.
+# Modificando este YAML, el investigador puede cambiar de modelo determinista 
+# a modelo probabilístico (SVGP), activar Ensambles Profundos, cambiar hiperparámetros
+# de entrenamiento y configurar las rutas, todo sin necesidad de alterar código fuente.
+# ==============================================================================
+
+# ---- RUTAS PRINCIPALES (I/O) ----
+paths:
+  data_root: ../data/JustRAIGS         # Ruta al dataset original de JustRAIGS
+  splits_dir: .                        # Directorio para almacenar los CSV particionados
+  cache_dir: ./cache_preprocessed      # Carpeta donde preprocess.py guarda las imágenes (CLAHE)
+  logs_dir: ./logs                     # Directorio para TensorBoard y logs del logger
+  results_dir: ./results               # Checkpoints, metadatos y configuración guardada del modelo
+  plots_dir: ./results/plots           # Guardado de curvas (ROC, PR, etc.)
+  xai_dir: ./results/xai               # Guardado de mapas de activación (Grad-CAM, Rollout, Varianza)
+
+splits:
+  train_csv: ./train_split.csv
+  val_csv: ./val_split.csv
+  test_csv: ./test_split.csv
+
+splits_multilabel:
+  train_csv: ../data/JustRAIGS/train_split_multilabel.csv
+  val_csv: ../data/JustRAIGS/val_split_multilabel.csv
+  test_csv: ../data/JustRAIGS/test_split_multilabel.csv
+
+# ---- CONFIGURACIÓN DE LOS DATOS Y TRANSFORMACIONES ----
+dataset:
+  image_size: 512                      # Tamaño de redimensionado final
+  crop_size: 800                       # Tamaño del recorte centrado en el disco óptico (tras PVBM)
+  clahe_clip: 2.0                      # Intensidad del filtro CLAHE (contraste)
+  clahe_grid: [8, 8]                   # Malla del filtro CLAHE
+  cache_format: jpg                    # Formato de imagen preprocesada guardada
+  cache_quality: 95                    # Calidad de compresión para agilizar lecturas en disco
+
+# ---- CONFIGURACIÓN DEL PREPROCESAMIENTO ----
+preprocess:
+  use_gpu: true                        # Acelerar inferencia de PVBM (segmentador) por GPU
+  use_multiprocessing: true            # Paralelizar por múltiples hilos CPU
+  num_workers: 4                       
+  batch_size: 32                       # Lote de imágenes a pasar por el segmentador de forma paralela
+  run_tag: "crop600_size224"           # Sufijo para identificar la carpeta caché del preprocesado
+
+cache:
+  run: 20260430_165741_crop600_size224 # Carpeta de caché que consumirán los entrenamientos
+
+# ---- AUMENTACIÓN DE DATOS (DATA AUGMENTATION) ----
+augment:
+  hflip_p: 0.5                         # Volteo horizontal aleatorio
+  vflip_p: 0.5                         # Volteo vertical aleatorio
+  affine_p: 0.5                        # Aplicar transformación afín (giros, traslaciones, zoom)
+  affine_degrees: 45                   # Rotación máxima
+  affine_translate: [0.05, 0.05]       # Desplazamiento
+  affine_scale: [0.95, 1.05]           # Zoom máximo
+  jitter_p: 0.5                        # Perturbación de color (ColorJitter)
+  jitter_brightness: 0.15              
+  jitter_contrast: 0.15                
+  jitter_saturation: 0.15              
+  jitter_hue: 0.02                     
+
+# ---- CONFIGURACIÓN DE ENTRENAMIENTO GLOBAL ----
+train:
+  cnn:
+    epochs: 200
+    batch_size: 128
+    num_workers: 8
+    prefetch_factor: 2
+    pin_memory: true
+    lr: 1.0e-4
+    weight_decay: 5.0e-4
+    seed: 42
+    use_amp: true                      # Activa Mixed Precision (FP16) para acelerar memoria
+    freeze_backbone_epochs: 0          # Permite Linear Probing inicial (congelando convoluciones)
+    optimizer: adamw
+    image_size: 224
+    run_tag: "20es5wd"
+    early_stopping:
+      enabled: true
+      patience: 20                     # Detiene tras 20 épocas sin mejora
+      min_delta: 0.0
+    scheduler:
+      type: cosine
+      step_size: 5
+      gamma: 0.5
+      min_lr: 1.0e-6
+      plateau_patience: 2
+      plateau_factor: 0.5
+
+  vit:                                 # Entorno del Vision Transformer (SwinV2)
+    epochs: 50
+    batch_size: 16
+    num_workers: 8
+    prefetch_factor: 2
+    pin_memory: true
+    accumulation_steps: 4              # Gradiente acumulado (simula batch size mayor)
+    lr: 5.0e-5
+    weight_decay: 0.05
+    seed: 42
+    use_amp: true
+    freeze_backbone_epochs: 2
+    optimizer: adamw
+    image_size: 224
+    run_tag: "swinv2_tiny_svgp"
+    use_balanced_sampler: true         # Sobremuestreo estocástico para compensar clases minoritarias
+    balance_mode: batch
+    early_stopping:
+      enabled: true
+      patience: 10
+      min_delta: 0.0
+    scheduler:
+      type: cosine
+      step_size: 5
+      gamma: 0.5
+      min_lr: 1.0e-6
+      plateau_patience: 2
+      plateau_factor: 0.5
+      
+    # MÓDULO DE INCERTIDUMBRE Y MODELOS AVANZADOS
+    uncertainty:
+      mode: svgp                # OPCIONES: "none" (determinista) | "ensemble" | "svgp"
+      ensemble:
+        n_members: 5            # Lanzará de forma recursiva 5 modelos paralelos
+
+        seeds: [42, 43, 44, 45, 46]  # Lista explícita de semillas (una por miembro)
+      svgp:
+        feature_dim: 32         # Dimensión del cuello de botella (reducción lineal)
+        n_inducing: 64          # Número de puntos inductores
+        kernel: rbf             # Kernel del GP: "rbf" | "matern"
+        warmup_epochs: 2        # Épocas con backbone congelado (solo SVGP se optimiza)
+        lr_gp: 1.0e-3           # Learning rate para parámetros del GP en warmup
+        lr_backbone_finetune: 1.0e-5  # LR del backbone en fase end-to-end
+        kmeans_subset: 1000     # Nº imágenes para inicializar puntos inductores con K-Means
+        # ---- Inicialización del backbone ----------------------------------------
+        # "pretrained"        → pesos ImageNet (comportamiento por defecto)
+        # "binary_checkpoint" → pesos del modelo binario de glaucoma (SwinV2 + BCE)
+        backbone_init: binary_checkpoint
+        # run_id del checkpoint binario a usar; vacío ("") → lee runs.vit del config
+        backbone_checkpoint_run: "20260428_221708_swinv2_base"
+        # ---- Calibración post-hoc ------------------------------------------
+        # Temperature scaling: ajusta T en val para mejorar calibración.
+        # No altera AUC, matrices de confusión ni umbrales óptimos.
+        temperature_scaling: false
+
+
+  vit_multilabel:
+    epochs: 50
+    batch_size: 16
+    num_workers: 8
+    prefetch_factor: 2
+    pin_memory: true
+    accumulation_steps: 4
+    seed: 42
+    use_amp: true
+    image_size: 224
+    run_tag: "swinv2_multilabel"
+    optimizer: adamw
+    init_mode: binary
+    checkpoint_metric: pr_auc
+    pos_weight:
+      enabled: true
+    task_arithmetic:
+      enabled: true
+      lambda_weight: 0.0
+    early_stopping:
+      enabled: true
+      patience: 10
+      min_delta: 0.0
+    scheduler:
+      type: cosine
+      min_lr: 1.0e-6
+    binary:
+      lr: 5.0e-5
+      weight_decay: 0.05
+      regularization:
+        drop_rate: 0.3
+        drop_path_rate: 0.3
+    imagenet:
+      lr: 1.0e-4
+      weight_decay: 0.35
+      regularization:
+        drop_rate: 0.7
+        drop_path_rate: 0.7
+      progressive_unfreeze:
+        enabled: false
+        patience_epochs: 7
+        min_delta: 0.0
+        unfreeze_stage: 3
+        lr_after_unfreeze: 1.0e-5
+    symptom_defaults:
+      checkpoint_metric: val_loss
+      init_mode: binary
+      image_size: 224
+      batch_size: 16
+      epochs: 50
+      num_workers: 8
+      prefetch_factor: 2
+      pin_memory: true
+      accumulation_steps: 4
+      seed: 42
+      use_amp: true
+      optimizer: adamw
+      lr: 5.0e-5
+      weight_decay: 0.05
+      freeze_backbone_epochs: 2
+      use_balanced_sampler: true
+      balance_mode: batch
+      finetune:
+        strategy: full
+        freeze_backbone_epochs: 2
+      scheduler:
+        type: cosine
+        min_lr: 1.0e-6
+      early_stopping:
+        enabled: true
+        patience: 20
+        min_delta: 0.0
+      # ---- Incertidumbre (opcional) ----------------------------------------
+      # Activa SVGP para el síntoma: "none" | "svgp"
+      uncertainty:
+        mode: svgp
+        svgp:
+          feature_dim: 32
+          n_inducing: 64
+          kernel: rbf
+          warmup_epochs: 2
+          lr_gp: 1.0e-3
+          lr_backbone_finetune: 1.0e-5
+          kmeans_subset: 500
+          backbone_init: binary_checkpoint  # reutiliza el ViT de glaucoma
+          temperature_scaling: false
+      augment:
+        hflip_p: 0.5
+        vflip_p: 0.5
+        affine_p: 0.5
+        affine_degrees: 45
+        affine_translate: [0.05, 0.05]
+        affine_scale: [0.95, 1.05]
+        jitter_p: 0.5
+        jitter_brightness: 0.15
+        jitter_contrast: 0.15
+        jitter_saturation: 0.15
+        jitter_hue: 0.02
+      regularization:
+        drop_rate: 0.3
+        drop_path_rate: 0.3
+    symptoms:
+      ANRI:
+        group: easy
+      ANRS:
+        group: easy
+      LC:
+        group: easy
+      LD:
+        group: easy
+      NVT:
+        group: dangerous
+        finetune:
+          strategy: last_stage_head
+        regularization:
+          drop_rate: 0.1
+          drop_path_rate: 0.1
+        augment:
+          jitter_p: 0.3
+          jitter_saturation: 0.05
+          jitter_hue: 0.0
+      BCLVI:
+        group: dangerous
+        finetune:
+          strategy: last_stage_head
+        regularization:
+          drop_rate: 0.1
+          drop_path_rate: 0.1
+        augment:
+          jitter_p: 0.3
+          jitter_saturation: 0.05
+          jitter_hue: 0.0
+      BCLVS:
+        group: dangerous
+        image_size: 512
+        init_mode: imagenet
+        batch_size: 4
+        accumulation_steps: 4
+        num_workers: 4
+        finetune:
+          strategy: last_stage_head
+        regularization:
+          drop_rate: 0.1
+          drop_path_rate: 0.1
+        augment:
+          jitter_p: 0.3
+          jitter_saturation: 0.05
+          jitter_hue: 0.0
+      DH:
+        group: nightmare
+        image_size: 512
+        init_mode: imagenet
+        batch_size: 4
+        accumulation_steps: 4
+        num_workers: 4
+        finetune:
+          strategy: last_stage_head
+        early_stopping:
+          patience: 15
+        augment:
+          jitter_p: 0.3
+          jitter_hue: 0.0
+          jitter_saturation: 0.0
+          jitter_brightness: 0.1
+          jitter_contrast: 0.1
+      RNFLDI:
+        group: nightmare
+        augment:
+          hflip_p: 0.8
+          vflip_p: 0.8
+          affine_p: 0.8
+          affine_degrees: 30
+          jitter_p: 0.8
+          jitter_brightness: 0.2
+          jitter_contrast: 0.2
+      RNFLDS:
+        group: nightmare
+        augment:
+          hflip_p: 0.8
+          vflip_p: 0.8
+          affine_p: 0.8
+          affine_degrees: 30
+          jitter_p: 0.8
+          jitter_brightness: 0.2
+          jitter_contrast: 0.2
+
+model:
+  cnn_name: efficientnet_b0
+  vit_name: swinv2_cr_tiny_ns_224.sw_in1k
+  pretrained: true
+
+multilabel:
+  label_columns:
+    - target_ANRS
+    - target_ANRI
+    - target_RNFLDS
+    - target_RNFLDI
+    - target_BCLVS
+    - target_BCLVI
+    - target_NVT
+    - target_DH
+    - target_LD
+    - target_LC
+  invalid_values: [-1]
+  filter_rg_only: true
+
+eval:
+  min_specificity: 0.95
+
+split_generation:
+  train_ratio: 0.70
+  val_ratio: 0.15
+  test_ratio: 0.15
+
+xai:
+  image_path: ""
+  output_dir: ./results/xai
+  gradcam_stage:
+    cnn: penultimate
+    vit: penultimate
+  attention_rollout_last_stages:
+    vit: 2
+
+runs:
+  cnn: "20260428_184021_20es5wd"
+  vit: "20260604_225702_swinv2_base_ensemble"
+  vit_multilabel: ""
+  default: ""

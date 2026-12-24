@@ -1,0 +1,24 @@
+# Python
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.venv/
+venv/
+
+# Credenciales
+.env
+.env.*
+*.pem
+*.key
+
+# Sistema
+.DS_Store
+Thumbs.db
+
+# Imagenes y salidas generadas
+data/JustRAIGS/JustRAIGS_Train_*/
+src/cache_preprocessed/
+src/logs/
+src/results/
+*.pt
+*.pth
